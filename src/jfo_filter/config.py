@@ -39,6 +39,7 @@ class ProfanityConfig:
     audio_mode: str = "bd1_chirp"  # "silence", "bleep", "bd1_chirp", "attenuate"
     bleep_frequency_hz: float = 1000.0
     bleep_db: float = -14.0
+    audio_padding_ms: float = 35.0
     fade_ms: float = 15.0
     extra_words: list[str] = field(default_factory=list)
     extra_allowlist: list[str] = field(default_factory=list)
@@ -65,7 +66,10 @@ class ToolsConfig:
     ww2ogg_path: str = ""
     revorb_path: str = ""
     ffmpeg_path: str = ""
+    whisper_path: str = ""
     wwise_cli_path: str = ""
+    wwise_project_path: str = ""
+    wwise_conversion_preset: str = "Vorbis Quality High"
     audio_manifest_path: str = ""
 
 

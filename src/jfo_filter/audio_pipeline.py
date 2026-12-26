@@ -74,6 +74,55 @@ class AudioManifest:
         return cls(profanity_intervals=prof, known_human_scream_ids=screams, excluded_ids=excluded)
 
 
+def build_wsources_xml(wav_paths: list[Path], conversion_preset: str = "Vorbis Quality High") -> str:
+    """Build an Audiokinetic Wwise `.wsources` batch XML for `WwiseConsole convert-external-source`."""
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<ExternalSourcesList SchemaVersion="1" Root="">',
+    ]
+    for p in wav_paths:
+        safe_path = str(p.resolve()).replace("&", "&amp;").replace('"', "&quot;")
+        safe_conv = conversion_preset.replace("&", "&amp;").replace('"', "&quot;")
+        lines.append(f'  <Source Path="{safe_path}" Conversion="{safe_conv}" />')
+    lines.append("</ExternalSourcesList>")
+    return "\n".join(lines) + "\n"
+
+
+def pad_and_merge_intervals(
+    intervals: list[TimeInterval],
+    *,
+    padding_ms: float,
+    duration_s: float,
+) -> list[TimeInterval]:
+    """Expand intervals by `padding_ms` on both ends (clamped to clip duration) and merge overlaps."""
+    if not intervals:
+        return []
+    pad_s = max(0.0, padding_ms) / 1000.0
+    expanded = sorted(
+        (
+            TimeInterval(
+                start_s=max(0.0, iv.start_s - pad_s),
+                end_s=min(duration_s, iv.end_s + pad_s),
+                label=iv.label,
+                confidence=iv.confidence,
+            )
+            for iv in intervals
+        ),
+        key=lambda x: x.start_s,
+    )
+    merged: list[TimeInterval] = [expanded[0]]
+    for iv in expanded[1:]:
+        prev = merged[-1]
+        if iv.start_s <= prev.end_s:
+            prev.end_s = max(prev.end_s, iv.end_s)
+            if iv.label and iv.label not in prev.label:
+                prev.label = f"{prev.label},{iv.label}" if prev.label else iv.label
+            prev.confidence = max(prev.confidence, iv.confidence)
+        else:
+            merged.append(iv)
+    return merged
+
+
 class AudioCodecBridge:
     """Decodes `.wem` to `PcmAudio` and re-encodes to Wwise-compatible `.wem`."""
 
@@ -82,7 +131,14 @@ class AudioCodecBridge:
         self.ww2ogg = config.tools.ww2ogg_path or shutil.which("ww2ogg") or ""
         self.revorb = config.tools.revorb_path or shutil.which("revorb") or ""
         self.ffmpeg = config.tools.ffmpeg_path or shutil.which("ffmpeg") or ""
-        self.wwise_cli = config.tools.wwise_cli_path or shutil.which("WwiseConsole") or ""
+        self.wwise_cli = (
+            config.tools.wwise_cli_path
+            or shutil.which("WwiseConsole")
+            or shutil.which("WwiseConsole.exe")
+            or ""
+        )
+        self.wwise_project = config.tools.wwise_project_path
+        self.wwise_conversion_preset = config.tools.wwise_conversion_preset
 
     def decode_wem(self, wem_bytes: bytes) -> PcmAudio:
         try:
@@ -126,7 +182,45 @@ class AudioCodecBridge:
             )
 
     def encode_wem(self, audio: PcmAudio) -> bytes:
-        # Native Wwise-compatible 16-bit PCM .wem (playable natively by Wwise SoundEngine)
+        """Encode `PcmAudio` to `.wem`.
+
+        Uses Audiokinetic `WwiseConsole convert-external-source` (Vorbis `.wem`) when
+        both `wwise_cli_path` and `wwise_project_path` are configured; otherwise emits
+        a zero-dependency Wwise-native 16-bit PCM `.wem`.
+        """
+        if self.wwise_cli and self.wwise_project and Path(self.wwise_project).is_file():
+            with tempfile.TemporaryDirectory(prefix="jfo_wem_enc_") as tmp:
+                tmp_dir = Path(tmp)
+                in_wav = tmp_dir / "patched.wav"
+                wsources = tmp_dir / "convert.wsources"
+                out_dir = tmp_dir / "out"
+                out_dir.mkdir()
+
+                write_wav(in_wav, audio)
+                wsources.write_text(
+                    build_wsources_xml([in_wav], self.wwise_conversion_preset),
+                    encoding="utf-8",
+                )
+                subprocess.run(
+                    [
+                        self.wwise_cli,
+                        "convert-external-source",
+                        str(self.wwise_project),
+                        "--source-file",
+                        str(wsources),
+                        "--output",
+                        str(out_dir),
+                        "--platform",
+                        "Windows",
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+                wems = list(out_dir.rglob("*.wem"))
+                if wems:
+                    return wems[0].read_bytes()
+
+        # Zero-dependency fallback: Wwise-compatible 16-bit PCM .wem
         return encode_pcm_wem(audio)
 
 
@@ -280,10 +374,15 @@ class AudioFilterPipeline:
 
         # 2. Spoken Profanity Censoring (skip if clip already fully muted)
         if prof_intervals and action_taken != "mute_clip":
+            padded_prof = pad_and_merge_intervals(
+                prof_intervals,
+                padding_ms=self.config.profanity.audio_padding_ms,
+                duration_s=audio.duration_s,
+            )
             reasons.append("profanity_timestamp")
             audio = apply_audio_censor(
                 audio,
-                prof_intervals,
+                padded_prof,
                 mode=self.config.profanity.audio_mode,
                 bleep_frequency_hz=self.config.profanity.bleep_frequency_hz,
                 bleep_db=self.config.profanity.bleep_db,
@@ -295,7 +394,7 @@ class AudioFilterPipeline:
                 if action_taken != "none"
                 else self.config.profanity.audio_mode
             )
-            for iv in prof_intervals:
+            for iv in padded_prof:
                 recorded_intervals.append(
                     {
                         "start_s": round(iv.start_s, 3),

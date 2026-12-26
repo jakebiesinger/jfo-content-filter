@@ -141,28 +141,94 @@ class JFOModBuilder:
         compress_pak: bool = False,
     ) -> BuildReport:
         paks_dir = resolve_paks_dir(game_dir)
-        out_dir = Path(output_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        mod_pak_path = out_dir / f"{self.config.general.mod_name}.pak"
-        report = BuildReport(
-            game_dir=str(Path(game_dir).resolve()),
-            output_pak=None if dry_run else str(mod_pak_path.resolve()),
-            dry_run=dry_run,
-        )
-
         base_paks = self.discover_base_paks(paks_dir)
-        report.paks_scanned = len(base_paks)
 
-        # Build virtual filesystem map: internal_path -> latest pak_path providing it
         vfs: dict[str, Path] = {}
+        init_warnings: list[str] = []
         for pak_path in base_paks:
             try:
                 reader = PakReader(pak_path)
                 for rel in reader.list_files():
                     vfs[rel] = pak_path
             except Exception as exc:
-                report.warnings.append(f"Skipped unreadable pak {pak_path.name}: {exc}")
+                init_warnings.append(f"Skipped unreadable pak {pak_path.name}: {exc}")
+
+        def _read_from_pak(internal_path: str) -> bytes:
+            return extract_file_with_fallback(
+                vfs[internal_path],
+                internal_path,
+                repak_path=self.config.tools.repak_path,
+                unrealpak_path=self.config.tools.unrealpak_path,
+            )
+
+        return self._build_from_vfs(
+            source_label=str(Path(game_dir).resolve()),
+            all_paths=list(vfs.keys()),
+            read_asset=_read_from_pak,
+            output_dir=output_dir,
+            paks_scanned=len(base_paks),
+            init_warnings=init_warnings,
+            dry_run=dry_run,
+            include_audio=include_audio,
+            compress_pak=compress_pak,
+        )
+
+    def build_from_unpacked(
+        self,
+        unpacked_dir: str | Path,
+        output_dir: str | Path,
+        *,
+        dry_run: bool = False,
+        include_audio: bool = True,
+        compress_pak: bool = False,
+    ) -> BuildReport:
+        """Build the mod `.pak` from an already-unpacked directory (e.g. from FModel or repak)."""
+        root = Path(unpacked_dir).resolve()
+        if not root.is_dir():
+            raise FileNotFoundError(f"Unpacked directory not found: {unpacked_dir}")
+
+        files_map: dict[str, Path] = {}
+        for p in sorted(root.rglob("*")):
+            if p.is_file():
+                rel = p.relative_to(root).as_posix()
+                files_map[rel] = p
+
+        return self._build_from_vfs(
+            source_label=str(root),
+            all_paths=list(files_map.keys()),
+            read_asset=lambda rel: files_map[rel].read_bytes(),
+            output_dir=output_dir,
+            paks_scanned=0,
+            init_warnings=[],
+            dry_run=dry_run,
+            include_audio=include_audio,
+            compress_pak=compress_pak,
+        )
+
+    def _build_from_vfs(
+        self,
+        *,
+        source_label: str,
+        all_paths: list[str],
+        read_asset,
+        output_dir: str | Path,
+        paks_scanned: int,
+        init_warnings: list[str],
+        dry_run: bool,
+        include_audio: bool,
+        compress_pak: bool,
+    ) -> BuildReport:
+        out_dir = Path(output_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        mod_pak_path = out_dir / f"{self.config.general.mod_name}.pak"
+        report = BuildReport(
+            game_dir=source_label,
+            output_pak=None if dry_run else str(mod_pak_path.resolve()),
+            dry_run=dry_run,
+            paks_scanned=paks_scanned,
+            warnings=list(init_warnings),
+        )
 
         pak_writer = PakWriter(mount_point="../../../", version=7, compress=compress_pak)
         modified_count = 0
@@ -172,21 +238,17 @@ class JFOModBuilder:
             self.config.human_screams.enabled and self.config.human_screams.filter_subtitles
         ):
             locres_paths = sorted(
-                p for p in vfs if p.lower().endswith(".locres") and _matches_locale(p, self.config.general.locales)
+                p
+                for p in all_paths
+                if p.lower().endswith(".locres") and _matches_locale(p, self.config.general.locales)
             )
             for internal_path in locres_paths:
                 report.locres_files_processed += 1
-                src_pak = vfs[internal_path]
                 try:
-                    raw = extract_file_with_fallback(
-                        src_pak,
-                        internal_path,
-                        repak_path=self.config.tools.repak_path,
-                        unrealpak_path=self.config.tools.unrealpak_path,
-                    )
+                    raw = read_asset(internal_path)
                     locres = LocResFile.from_bytes(raw)
                 except Exception as exc:
-                    report.warnings.append(f"Failed to read {internal_path} from {src_pak.name}: {exc}")
+                    report.warnings.append(f"Failed to read {internal_path}: {exc}")
                     continue
 
                 file_changed = False
@@ -216,26 +278,20 @@ class JFOModBuilder:
 
         # --- Phase 2: Audio (Wwise .bnk & .wem) ---
         if include_audio and (self.config.profanity.enabled or self.config.human_screams.enabled):
-            audio_paths = sorted(
-                p for p in vfs if p.lower().endswith((".bnk", ".wem"))
-            )
+            audio_paths = sorted(p for p in all_paths if p.lower().endswith((".bnk", ".wem")))
             for internal_path in audio_paths:
                 lower = internal_path.lower()
                 # Quick skip for non-human banks when only scream detection would apply
-                if lower.endswith(".bnk") and not self.audio_pipeline.is_eligible_for_human_scream_scan(
-                    internal_path
-                ) and not self.audio_pipeline.manifest.profanity_intervals:
+                if (
+                    lower.endswith(".bnk")
+                    and not self.audio_pipeline.is_eligible_for_human_scream_scan(internal_path)
+                    and not self.audio_pipeline.manifest.profanity_intervals
+                ):
                     continue
 
                 report.audio_assets_scanned += 1
-                src_pak = vfs[internal_path]
                 try:
-                    raw = extract_file_with_fallback(
-                        src_pak,
-                        internal_path,
-                        repak_path=self.config.tools.repak_path,
-                        unrealpak_path=self.config.tools.unrealpak_path,
-                    )
+                    raw = read_asset(internal_path)
                 except Exception as exc:
                     report.warnings.append(f"Failed to extract audio {internal_path}: {exc}")
                     continue

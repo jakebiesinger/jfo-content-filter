@@ -13,7 +13,7 @@
       "cock", "prick", "whore", "slut", "cunt", "douche", "douchebag"
     ],
     "strict": [
-      "damn", "damned", "dammit", "damnit", "damnation",
+      "damn", "damned", "damning", "dammit", "damnit", "damnation",
       "hell", "hellish", "bloody hell", "what the hell", "go to hell",
       "oh god", "for god's sake", "for gods sake", "my god", "jesus christ", "christ almighty",
       "bloody", "bugger", "bollocks", "wanker", "arse", "arsehole"
@@ -28,7 +28,7 @@
     "crass", "glass", "grass", "harass", "mass", "masses", "massive", "pass",
     "passage", "passages", "passed", "passenger", "passing", "passive", "password",
     "surpass", "trespass", "chasm", "vassal", "ambassador", "embarrass",
-    "shell", "shells", "shelling", "hello", "helmet", "helmets", "helm", "helper",
+    "shell", "shells", "shelling", "shelter", "sheltered", "hello", "helmet", "helmets", "helm", "helper",
     "michelle", "rochelle", "othello", "nutshell", "eggshell", "bombshell",
     "bastion", "damage", "damaged", "damaging", "damask", "madam", "adam",
     "cockpit", "cockpits", "peacock", "shuttlecock", "stopcock",
@@ -75,6 +75,7 @@
     "goddamnit": "dank farrik",
     "damn": "kriff",
     "damned": "kriffing",
+    "damning": "kriffing",
     "dammit": "stang",
     "damnit": "stang",
     "damnation": "blazes",

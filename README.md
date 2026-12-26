@@ -31,17 +31,27 @@ pip install -e . --no-build-isolation
 # 1. Preview what will be filtered (dry-run audit report only)
 jfo-filter build --game-dir "/path/to/Jedi Fallen Order" --output ./dist --dry-run
 
-# 2. Build & install with Star Wars lore replacements + human scream removal
+# 2. (Optional) Scan voice audio with local Whisper + scream DSP to generate an editable manifest
+jfo-filter scan-audio \
+  --game-dir "/path/to/Jedi Fallen Order" \
+  --manifest-out ./dist/audio_manifest.json
+
+# 3. Build & install with Star Wars lore replacements + human scream removal
 jfo-filter build \
   --game-dir "/path/to/Jedi Fallen Order" \
   --output ./dist \
+  --manifest ./dist/audio_manifest.json \
   --preset strict \
   --style star_wars \
+  --audio-padding-ms 35 \
   --remove-human-screams \
   --scream-strategy mute_clip \
   --install
 
-# 3. Uninstall cleanly at any time
+# Or build directly from an FModel / repak unpacked SwGame/ folder:
+jfo-filter build --unpacked ./unpacked --output ./dist --style star_wars --remove-human-screams
+
+# 4. Uninstall cleanly at any time
 jfo-filter uninstall --game-dir "/path/to/Jedi Fallen Order"
 ```
 
@@ -55,11 +65,13 @@ jfo-filter filter-text "<Speaker>Trooper:</> What the hell?! [SCREAMS IN PAIN] D
 jfo-filter detect-screams ./sample_voice.wav --output ./cleaned.wav --scream-sensitivity balanced
 ```
 
-## Optional External Tools for Vanilla Game Extraction
+## Optional External Tools for Vanilla Game Extraction & Audio
 
 Vanilla *Jedi: Fallen Order* base `.pak` files and Wwise voice banks may use Oodle compression and Wwise Vorbis `.wem` streams. If your game install uses them, place these tools on your `PATH` (or configure their paths in `configs/default_config.toml`):
-- [`repak`](https://github.com/trumank/repak) or UE 4.21 `UnrealPak` — for extracting Oodle-compressed vanilla `.pak` archives
+- [`repak`](https://github.com/trumank/repak), [FModel](https://fmodel.app/), or UE 4.21 `UnrealPak` — for extracting Oodle-compressed vanilla `.pak` archives (or pass `--unpacked`)
 - [`vgmstream-cli`](https://github.com/vgmstream/vgmstream) (or `ww2ogg` + `revorb` + `ffmpeg`) — for decoding Wwise Vorbis `.wem` audio
+- `whisper` (OpenAI Whisper CLI) — for `scan-audio` word-level spoken profanity timestamp discovery
+- Audiokinetic `WwiseConsole` (`--wwise-project`) — optional Wwise Vorbis `.wem` re-encoding (otherwise `jfo-filter` emits Wwise-native 16-bit PCM `.wem` automatically with zero external tools)
 
 Output mod `.pak` archives and censored PCM `.wem` files are written natively by `jfo-filter` with no external tools required.
 

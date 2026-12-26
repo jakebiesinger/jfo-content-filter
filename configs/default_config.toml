@@ -18,6 +18,8 @@ preserve_first_letter = true
 audio_mode = "bd1_chirp"
 bleep_frequency_hz = 1000.0
 bleep_db = -14.0
+# Extra pre/post padding (ms) around spoken profanity word timestamps before fade ramps
+audio_padding_ms = 35.0
 fade_ms = 15.0
 # Extra custom words to filter (in addition to preset)
 extra_words = []
@@ -51,6 +53,9 @@ vgmstream_path = ""
 ww2ogg_path = ""
 revorb_path = ""
 ffmpeg_path = ""
+whisper_path = ""
 wwise_cli_path = ""
+wwise_project_path = ""
+wwise_conversion_preset = "Vorbis Quality High"
 # Optional manifest mapping Wwise IDs to profanity timestamps or known scream IDs
 audio_manifest_path = ""

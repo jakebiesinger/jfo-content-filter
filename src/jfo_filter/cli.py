@@ -15,8 +15,9 @@ from jfo_filter.audio_dsp import (
     read_wav,
     write_wav,
 )
+from jfo_filter.audio_scanner import AudioManifestScanner
 from jfo_filter.config import load_config, load_scream_rules
-from jfo_filter.mod_builder import JFOModBuilder
+from jfo_filter.mod_builder import JFOModBuilder, resolve_paks_dir
 from jfo_filter.text_filter import SubtitleTextFilter
 from jfo_filter.ue4_locres import LocResFile
 from jfo_filter.ue4_pak import PakReader
@@ -29,6 +30,8 @@ def _apply_cli_overrides(cfg, args: argparse.Namespace) -> None:
         cfg.profanity.text_style = args.style
     if getattr(args, "audio_mode", None):
         cfg.profanity.audio_mode = args.audio_mode
+    if getattr(args, "audio_padding_ms", None) is not None:
+        cfg.profanity.audio_padding_ms = args.audio_padding_ms
     if getattr(args, "no_profanity", False):
         cfg.profanity.enabled = False
     if getattr(args, "remove_human_screams", None) is not None:
@@ -39,6 +42,8 @@ def _apply_cli_overrides(cfg, args: argparse.Namespace) -> None:
         cfg.human_screams.sensitivity = args.scream_sensitivity
     if getattr(args, "manifest", None):
         cfg.tools.audio_manifest_path = str(args.manifest)
+    if getattr(args, "wwise_project", None):
+        cfg.tools.wwise_project_path = str(args.wwise_project)
     cfg.validate()
 
 
@@ -54,6 +59,12 @@ def _add_filter_flags(parser: argparse.ArgumentParser) -> None:
         "--audio-mode",
         choices=["silence", "bleep", "bd1_chirp", "attenuate"],
         help="Audio censor mode for profanity",
+    )
+    parser.add_argument(
+        "--audio-padding-ms",
+        type=float,
+        default=None,
+        help="Pre/post padding in ms around spoken profanity word windows (default: 35)",
     )
     parser.add_argument("--no-profanity", action="store_true", help="Disable profanity filtering")
     scream_grp = parser.add_mutually_exclusive_group()
@@ -82,20 +93,36 @@ def _add_filter_flags(parser: argparse.ArgumentParser) -> None:
         help="Sensitivity of the acoustic human scream detector",
     )
     parser.add_argument("--manifest", type=Path, default=None, help="Path to audio manifest JSON")
+    parser.add_argument(
+        "--wwise-project",
+        type=Path,
+        default=None,
+        help="Optional Wwise .wproj path for WwiseConsole Vorbis .wem re-encoding",
+    )
 
 
 def cmd_build(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     _apply_cli_overrides(cfg, args)
     builder = JFOModBuilder(cfg)
-    report = builder.build(
-        args.game_dir,
-        args.output,
-        dry_run=args.dry_run,
-        include_audio=not args.text_only,
-        compress_pak=args.compress,
-    )
-    print(f"Scanned {report.paks_scanned} pak(s).")
+    if args.unpacked:
+        report = builder.build_from_unpacked(
+            args.unpacked,
+            args.output,
+            dry_run=args.dry_run,
+            include_audio=not args.text_only,
+            compress_pak=args.compress,
+        )
+    else:
+        report = builder.build(
+            args.game_dir,
+            args.output,
+            dry_run=args.dry_run,
+            include_audio=not args.text_only,
+            compress_pak=args.compress,
+        )
+    if report.paks_scanned:
+        print(f"Scanned {report.paks_scanned} pak(s).")
     print(
         f"Subtitles: {report.subtitle_entries_modified}/{report.subtitle_entries_scanned} entries modified "
         f"across {report.locres_files_modified} .locres file(s)."
@@ -104,11 +131,38 @@ def cmd_build(args: argparse.Namespace) -> int:
     if report.output_pak:
         print(f"Built mod pak: {report.output_pak}")
         if args.install:
+            if not args.game_dir:
+                raise SystemExit("--install requires --game-dir to locate SwGame/Content/Paks/~mods/")
             dest = builder.install(report.output_pak, args.game_dir)
             print(f"Installed mod to: {dest}")
     if report.warnings:
         print(f"Warnings ({len(report.warnings)}):")
         for w in report.warnings[:10]:
+            print(f"  - {w}")
+    return 0
+
+
+def cmd_scan_audio(args: argparse.Namespace) -> int:
+    cfg = load_config(args.config)
+    _apply_cli_overrides(cfg, args)
+    scanner = AudioManifestScanner(
+        cfg,
+        whisper_model=args.whisper_model,
+        enable_transcription=not args.no_transcribe,
+    )
+    if args.unpacked:
+        summary = scanner.scan_unpacked_dir(args.unpacked, args.manifest_out)
+    else:
+        paks_dir = resolve_paks_dir(args.game_dir)
+        summary = scanner.scan_paks_dir(paks_dir, args.manifest_out)
+    print(
+        f"Scanned {summary.clips_scanned} audio clip(s): "
+        f"{summary.profanity_clips_found} profanity, {summary.scream_clips_found} human scream(s)."
+    )
+    print(f"Wrote editable audio manifest to: {summary.manifest_path}")
+    if summary.warnings:
+        print(f"Warnings ({len(summary.warnings)}):")
+        for w in summary.warnings[:10]:
             print(f"  - {w}")
     return 0
 
@@ -246,9 +300,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    # build / scan
-    p_build = sub.add_parser("build", help="Scan JFO game paks and build the content filter mod .pak")
-    p_build.add_argument("--game-dir", type=Path, required=True, help="Path to Jedi Fallen Order directory")
+    # build
+    p_build = sub.add_parser("build", help="Scan JFO game paks (or unpacked dir) and build the mod .pak")
+    src_grp = p_build.add_mutually_exclusive_group(required=True)
+    src_grp.add_argument("--game-dir", type=Path, help="Path to Jedi Fallen Order directory")
+    src_grp.add_argument("--unpacked", type=Path, help="Path to unpacked SwGame/ directory (from FModel/repak)")
     p_build.add_argument("--output", type=Path, default=Path("dist"), help="Output directory for mod & reports")
     p_build.add_argument("--dry-run", action="store_true", help="Audit only without writing a .pak")
     p_build.add_argument("--text-only", action="store_true", help="Filter subtitles/text only (skip audio)")
@@ -256,6 +312,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--install", action="store_true", help="Automatically copy built .pak to ~mods/")
     _add_filter_flags(p_build)
     p_build.set_defaults(func=cmd_build)
+
+    # scan-audio
+    p_scan = sub.add_parser(
+        "scan-audio",
+        help="Scan Wwise voice clips (Whisper + acoustic scream DSP) and emit an editable audio_manifest.json",
+    )
+    scan_src = p_scan.add_mutually_exclusive_group(required=True)
+    scan_src.add_argument("--game-dir", type=Path, help="Path to Jedi Fallen Order directory")
+    scan_src.add_argument("--unpacked", type=Path, help="Path to unpacked SwGame/ directory")
+    p_scan.add_argument(
+        "--manifest-out",
+        type=Path,
+        default=Path("dist/audio_manifest.json"),
+        help="Output path for generated editable audio manifest JSON",
+    )
+    p_scan.add_argument("--whisper-model", default="base.en", help="Local Whisper model (default: base.en)")
+    p_scan.add_argument("--no-transcribe", action="store_true", help="Skip Whisper STT; scan screams only")
+    _add_filter_flags(p_scan)
+    p_scan.set_defaults(func=cmd_scan_audio)
 
     # install
     p_inst = sub.add_parser("install", help="Install a built mod .pak into SwGame/Content/Paks/~mods/")
@@ -270,14 +345,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_uninst.add_argument("--config", type=Path, default=None)
     p_uninst.set_defaults(func=cmd_uninstall)
 
-    # filter-text (quick interactive testing)
+    # filter-text
     p_txt = sub.add_parser("filter-text", help="Test profanity & scream-caption filtering on a string")
     p_txt.add_argument("text", help="Input subtitle string to filter")
     p_txt.add_argument("--json", action="store_true", help="Output detailed JSON result")
     _add_filter_flags(p_txt)
     p_txt.set_defaults(func=cmd_filter_text)
 
-    # detect-screams (test acoustic scream detector on a WAV file)
+    # detect-screams
     p_scr = sub.add_parser("detect-screams", help="Detect (and optionally remove) human screams in a WAV file")
     p_scr.add_argument("wav", type=Path, help="Input 16-bit PCM WAV file")
     p_scr.add_argument("--output", type=Path, default=None, help="Optional path to write scream-removed WAV")
