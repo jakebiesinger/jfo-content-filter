@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jfo-profanity-filter"
+version = "1.0.0"
+description = "Profanity filter and human scream removal mod builder for Star Wars Jedi: Fallen Order (UE 4.21)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+keywords = ["jedi-fallen-order", "unreal-engine", "modding", "profanity-filter", "wwise", "audio-dsp"]
+
+[project.scripts]
+jfo-filter = "jfo_filter.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

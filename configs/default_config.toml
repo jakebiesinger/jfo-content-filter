@@ -1,0 +1,56 @@
+# Star Wars Jedi: Fallen Order — Content Filter Configuration
+
+[general]
+mod_name = "zzz_JFOContentFilter_P"
+locales = ["en", "en-US"]
+generate_html_report = true
+generate_json_report = true
+
+[profanity]
+enabled = true
+# Presets: "mild", "strict", "custom"
+preset = "strict"
+# Text replacement styles: "asterisks", "grawlix", "star_wars", "redact", "remove"
+text_style = "star_wars"
+# When text_style = "asterisks", keep first letter visible (e.g., "d***")
+preserve_first_letter = true
+# Audio censor mode for spoken profanity: "silence", "bleep", "bd1_chirp", "attenuate"
+audio_mode = "bd1_chirp"
+bleep_frequency_hz = 1000.0
+bleep_db = -14.0
+fade_ms = 15.0
+# Extra custom words to filter (in addition to preset)
+extra_words = []
+# Extra words to never filter (in addition to built-in Star Wars allowlist)
+extra_allowlist = []
+
+[human_screams]
+enabled = true
+# Strategy for detected screams:
+# - "mute_clip": silence entire clip if it is primarily a scream, duck segments if embedded in dialogue
+# - "duck_segments": always silence/attenuate only detected scream intervals
+# - "attenuate_clip": lower volume by attenuation_db instead of full silence
+strategy = "mute_clip"
+attenuation_db = -36.0
+fade_ms = 20.0
+# Also filter bracketed scream cues in subtitles/closed captions (e.g. "[SCREAMS]")
+filter_subtitles = true
+subtitle_replacement = ""
+# Run acoustic DSP scream detector on unnamed voice .wem files
+enable_acoustic_detection = true
+# Sensitivity preset: "conservative", "balanced", "aggressive"
+sensitivity = "balanced"
+# Exclude creature/droid/music banks from scream detection
+exclude_non_human_banks = true
+
+[tools]
+# Optional paths to external tools (auto-detected on PATH if empty)
+repak_path = ""
+unrealpak_path = ""
+vgmstream_path = ""
+ww2ogg_path = ""
+revorb_path = ""
+ffmpeg_path = ""
+wwise_cli_path = ""
+# Optional manifest mapping Wwise IDs to profanity timestamps or known scream IDs
+audio_manifest_path = ""
